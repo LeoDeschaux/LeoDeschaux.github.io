@@ -539,10 +539,18 @@ input.input::placeholder, textarea.input::placeholder { color: var(--muted); opa
 .name-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .name-main { display: flex; flex-direction: column; gap: 0; min-width: 0; }
 .profile-col-label { display: inline-block; width: 40px; text-align: center; }
-.results-table { min-width: 900px; }
-.results-table th:first-child, .results-table td:first-child { padding-right: 16px; }
-.rejected .data-table { min-width: 720px; }
-.rejected .data-table th:first-child, .rejected .data-table td:first-child { padding-left: 36px; }
+.results-table { min-width: 980px; }
+.results-table .col-rank, .rejected-table .col-rank { width: 48px; }
+.results-table .col-profile, .rejected-table .col-profile { width: 55%; }
+.results-table .col-score { width: 88px; }
+.results-table .col-actions { width: 84px; }
+.rejected-table .col-actions { width: 96px; }
+.results-table th:first-child, .results-table td:first-child { padding-left: 12px; padding-right: 8px; }
+.results-table .profile-head, .results-table .profile-cell { padding-left: 12px; padding-right: 12px; }
+.rejected-table th.profile-head, .rejected-table td.profile-cell { padding-left: 12px; padding-right: 12px; }
+.rejected-table { min-width: 980px; }
+.rejected-table .reason-cell { overflow-wrap: anywhere; }
+.rejected-table th:first-child, .rejected-table td:first-child { padding-left: 12px; padding-right: 8px; }
 .result-profile { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: start; column-gap: 0; min-width: 0; }
 .result-profile > .avatar.result-avatar { width: 64px; height: 64px; align-self: start; font-size: 18px; transform: translateX(-12px); }
 .result-main { min-width: 0; display: flex; flex-direction: column; }
@@ -893,7 +901,7 @@ input.input::placeholder, textarea.input::placeholder { color: var(--muted); opa
 .acting-identity { flex: 1; min-width: 120px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .filter-summary { display: flex; flex-wrap: wrap; gap: 6px; }
 
-.search-controls { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+.search-controls { display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin-bottom: 8px; }
 .search-controls .grow { flex: 1; min-width: 220px; }
 .results-title { margin: 14px 0 8px; font-size: 13px; font-weight: 600; }
 .preview-line { font-size: 11.5px; color: var(--muted); line-height: 1.45; }
@@ -905,6 +913,18 @@ input.input::placeholder, textarea.input::placeholder { color: var(--muted); opa
 .qm-hit { background: var(--primary-soft); color: var(--text); border-radius: 2px; padding: 0 1px; }
 .filter-outcomes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; font-size: 11.5px; line-height: 1.45; }
 .fo-label { color: var(--muted); font-size: 11.5px; margin-right: 2px; }
+.fo-break { flex-basis: 100%; width: 100%; height: 0; }
+.fo-break.fo-gap { height: 10px; }
+.filter-outcomes.mutual { flex-direction: column; align-items: stretch; gap: 6px; }
+.filter-outcomes.mutual .fo-label { align-self: flex-start; }
+.fo-rows { display: flex; flex-direction: column; }
+.fo-row { display: grid; grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr); column-gap: 8px; align-items: stretch; }
+.fo-row.full { grid-template-columns: 1fr; }
+.fo-cell { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; min-width: 0; padding: 2px 0; }
+.fo-cell:first-child { justify-content: flex-end; }
+.fo-head { color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.fo-head .fo-cell { padding: 0 0 2px; }
+.fo-divider { width: 1px; background: var(--border); }
 .filter-outcome { display: inline-flex; align-items: center; padding: 1px 6px; border: 1px solid; border-radius: 4px; font-size: 11.5px; line-height: 1.45; max-width: 100%; overflow-wrap: anywhere; }
 .filter-outcome.pass { border-color: var(--ok-border); background: var(--ok-bg); color: var(--ok); }
 .filter-outcome.fail { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger); }

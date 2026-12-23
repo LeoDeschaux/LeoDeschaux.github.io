@@ -86,8 +86,18 @@ function queryMatchesHTML(matches, query) {
   return `<div class="query-matches"><span class="qm-label">Matched</span>${items}</div>`;
 }
 
-function criterionChipText(c) {
-  if (c.hasId) return c.id;
+function criterionChipText(c, targetProfile = null, accessViewer = null, standardsMap = null) {
+  if (c.hasId) {
+    const node = c.node;
+    const isLeaf = node && typeof node === "object" && typeof node.target === "string" && !Array.isArray(node.all) && !Array.isArray(node.any) && !("not" in node);
+    if (isLeaf && targetProfile && accessViewer && standardsMap) {
+      const eff = E.effectiveFieldAccess(targetProfile, node.target, accessViewer, standardsMap);
+      if (eff && eff.effective?.mode === "yes" && Array.isArray(eff.entry?.values) && eff.entry.values.length > 0) {
+        return U.valueSummary(eff.entry.values, eff.def);
+      }
+    }
+    return c.id;
+  }
   const childBits = Array.isArray(c.children) && c.children.length
     ? ` (${c.children.map((ch) => ch.reason).join("; ")})`
     : "";
@@ -102,59 +112,113 @@ function criterionTitle(c, prefix = "") {
   return `${prefix}${prefix ? " " : ""}${level}. ${c.reason}.${childBits}`;
 }
 
-function runOutcomes(run, kind, prefix = "") {
+function runFailureNotes(run, prefix = "") {
   const out = [];
-  const wanted = kind === "pass" ? "pass" : "fail";
   const p = prefix ? `${prefix}: ` : "";
-  for (const c of run?.criteria ?? []) {
-    if (c.status !== wanted) continue;
-    out.push({
-      status: wanted,
-      label: `${p}${criterionChipText(c)}`,
-      title: criterionTitle(c, prefix),
-    });
+  for (const g of run?.groupsBelow ?? []) {
+    out.push({ status: "fail", label: `${p}group ${g} below threshold`, title: `Group ${g} score is below its threshold.` });
   }
-  if (kind === "fail") {
-    for (const g of run?.groupsBelow ?? []) {
-      out.push({ status: "fail", label: `${p}group ${g} below threshold`, title: `Group ${g} score is below its threshold.` });
-    }
-    if (run?.thresholdMet === false) {
-      out.push({ status: "fail", label: `${p}score ${E.formatScore(run.score)} < threshold ${E.formatScore(run.threshold)}`, title: "Score is below the direction threshold." });
-    }
-    if (run?.floorMet === false) {
-      out.push({ status: "fail", label: `${p}score ${E.formatScore(run.score)} < incoming floor ${E.formatScore(run.incomingFloor)}`, title: "Score is below the incoming floor." });
-    }
+  if (run?.thresholdMet === false) {
+    out.push({ status: "fail", label: `${p}score ${E.formatScore(run.score)} < threshold ${E.formatScore(run.threshold)}`, title: "Score is below the direction threshold." });
+  }
+  if (run?.floorMet === false) {
+    out.push({ status: "fail", label: `${p}score ${E.formatScore(run.score)} < incoming floor ${E.formatScore(run.incomingFloor)}`, title: "Score is below the incoming floor." });
   }
   return out;
 }
 
-function resultOutcomes(r, mode) {
-  if (mode === "mutual") {
-    return [
-      ...runOutcomes(r.pair.mutual.forwardMode, "pass", "forward"),
-      ...runOutcomes(r.pair.mutual.backwardMode, "pass", "backward"),
-    ];
-  }
-  return runOutcomes(r.pair.forward, "pass");
+function criterionOutcome(c, prefix, targetProfile, accessViewer, standardsMap) {
+  return {
+    status: c.status,
+    label: `${prefix ? `${prefix}: ` : ""}${criterionChipText(c, targetProfile, accessViewer, standardsMap)}`,
+    title: criterionTitle(c, prefix),
+  };
 }
 
-function rejectedOutcomes(r, mode) {
-  const out = [];
-  if (r.pair) {
-    if (mode === "mutual") {
-      out.push(...runOutcomes(r.pair.mutual.forwardMode, "fail", "forward"));
-      out.push(...runOutcomes(r.pair.mutual.backwardMode, "fail", "backward"));
-      if (r.pair.mutual.thresholdMet === false) {
-        out.push({
-          status: "fail",
-          label: `mutual mean ${E.formatScore(r.pair.mutual.score)} < threshold ${E.formatScore(r.pair.mutual.threshold)}`,
-          title: "Mean of both mutual halves is below the mutual threshold.",
-        });
-      }
-    } else {
-      out.push(...runOutcomes(r.pair.forward, "fail"));
-    }
-  } else if (r.reasonKind === "blocked" || r.reasonKind === "error") {
+function runOutcomes(run, prefix, targetProfile, accessViewer, standardsMap) {
+  const passed = [];
+  const failed = [];
+  for (const c of run?.criteria ?? []) {
+    if (c.status !== "pass" && c.status !== "fail") continue;
+    const outcome = criterionOutcome(c, prefix, targetProfile, accessViewer, standardsMap);
+    (c.status === "pass" ? passed : failed).push(outcome);
+  }
+  return { passed, failed };
+}
+
+function mutualOutcomes(r, viewer, standardsMap) {
+  const fwdRun = r.pair.mutual.forwardMode;
+  const bwdRun = r.pair.mutual.backwardMode;
+  const fwdCriteria = (fwdRun?.criteria ?? []).filter((c) => c.status === "pass" || c.status === "fail");
+  const bwdCriteria = (bwdRun?.criteria ?? []).filter((c) => c.status === "pass" || c.status === "fail");
+  const bwdById = new Map();
+  for (const c of bwdCriteria) {
+    const list = bwdById.get(c.id) ?? [];
+    list.push(c);
+    bwdById.set(c.id, list);
+  }
+  const used = new Set();
+  const rows = [];
+  const addRow = (fc, bc) => {
+    const forward = fc ? criterionOutcome(fc, "", r.profile, viewer, standardsMap) : null;
+    const backward = bc ? criterionOutcome(bc, "", viewer, r.profile, standardsMap) : null;
+    rows.push({ mutualRow: true, forward, backward });
+  };
+  for (const fc of fwdCriteria) {
+    const list = bwdById.get(fc.id) ?? [];
+    const bc = list.length > 0 ? list.shift() : null;
+    if (bc) used.add(bc);
+    addRow(fc, bc);
+  }
+  for (const bc of bwdCriteria) {
+    if (used.has(bc)) continue;
+    addRow(null, bc);
+  }
+  for (const o of runFailureNotes(fwdRun)) rows.push({ mutualRow: true, forward: o, backward: null });
+  for (const o of runFailureNotes(bwdRun)) rows.push({ mutualRow: true, forward: null, backward: o });
+  if (r.pair.mutual.thresholdMet === false) {
+    rows.push({
+      full: true,
+      outcome: {
+        status: "fail",
+        label: `mutual mean ${E.formatScore(r.pair.mutual.score)} < threshold ${E.formatScore(r.pair.mutual.threshold)}`,
+        title: "Mean of both mutual halves is below the mutual threshold.",
+      },
+    });
+  }
+  return rows;
+}
+
+function mutualOutcomesHTML(r, viewer, standardsMap) {
+  if (!r.pair) return "";
+  return filterOutcomesHTML(mutualOutcomes(r, viewer, standardsMap), null);
+}
+
+function pairOutcomes(r, mode, viewer, standardsMap) {
+  if (mode === "mutual") return { passed: mutualOutcomes(r, viewer, standardsMap), failed: [] };
+  const run = mode === "backward" ? r.pair.backward : r.pair.forward;
+  const targetProfile = mode === "backward" ? viewer : r.profile;
+  const accessViewer = mode === "backward" ? r.profile : viewer;
+  const res = runOutcomes(run, "", targetProfile, accessViewer, standardsMap);
+  return { passed: res.passed, failed: [...res.failed, ...runFailureNotes(run)] };
+}
+
+function resultOutcomes(r, mode, viewer, standardsMap) {
+  return pairOutcomes(r, mode, viewer, standardsMap).passed;
+}
+
+function resultFailedOutcomes(r, mode, viewer, standardsMap) {
+  return pairOutcomes(r, mode, viewer, standardsMap).failed;
+}
+
+function rejectedPassedOutcomes(r, mode, viewer, standardsMap) {
+  if (!r.pair) return [];
+  return pairOutcomes(r, mode, viewer, standardsMap).passed;
+}
+
+function rejectedOutcomes(r, mode, viewer, standardsMap) {
+  const out = r.pair ? pairOutcomes(r, mode, viewer, standardsMap).failed : [];
+  if (!r.pair && (r.reasonKind === "blocked" || r.reasonKind === "error")) {
     out.push({ status: "fail", label: r.reason, title: r.reason });
   }
   if (!r.queryOk && r.reasonKind !== "error") {
@@ -164,15 +228,40 @@ function rejectedOutcomes(r, mode) {
 }
 
 function filterOutcomesHTML(outcomes, label) {
+  if (outcomes.some((o) => o.mutualRow || o.full)) {
+    const seen = new Set();
+    const rows = outcomes
+      .filter((o) => {
+        const key = o.full
+          ? `full|${o.outcome.status}|${o.outcome.label}`
+          : `row|${o.forward?.status}|${o.forward?.label}|${o.backward?.status}|${o.backward?.label}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .map((o) => {
+        if (o.full) return `<div class="fo-row full"><span class="filter-outcome ${o.outcome.status}" title="${esc(o.outcome.title)}">${esc(o.outcome.label)}</span></div>`;
+        const fwd = o.forward ? `<span class="filter-outcome ${o.forward.status}" title="${esc(o.forward.title)}">${esc(o.forward.label)}</span>` : "";
+        const bwd = o.backward ? `<span class="filter-outcome ${o.backward.status}" title="${esc(o.backward.title)}">${esc(o.backward.label)}</span>` : "";
+        return `<div class="fo-row"><div class="fo-cell">${fwd}</div><div class="fo-divider" aria-hidden="true"></div><div class="fo-cell">${bwd}</div></div>`;
+      })
+      .join("");
+    if (!rows) return "";
+    const labelHTML = label ? `<span class="fo-label">${esc(label)}</span>` : "";
+    return `<div class="filter-outcomes mutual" aria-label="${esc(label || "Mutual filters")}">${labelHTML}<div class="fo-rows"><div class="fo-row fo-head"><div class="fo-cell">Forward</div><div class="fo-divider" aria-hidden="true"></div><div class="fo-cell">Backward</div></div>${rows}</div></div>`;
+  }
   const seen = new Set();
   const items = outcomes
     .filter((o) => {
+      if (o.lineBreak) return true;
       const key = `${o.status}|${o.label}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     })
-    .map((o) => `<span class="filter-outcome ${o.status}" title="${esc(o.title)}">${esc(o.label)}</span>`)
+    .map((o) => o.lineBreak
+      ? `<span class="fo-break${o.gap ? " fo-gap" : ""}" aria-hidden="true"></span>`
+      : `<span class="filter-outcome ${o.status}" title="${esc(o.title)}">${esc(o.label)}</span>`)
     .join("");
   if (!items) return "";
   return `<div class="filter-outcomes" aria-label="${esc(label)}"><span class="fo-label">${esc(label)}</span>${items}</div>`;
@@ -182,7 +271,7 @@ export function searchResultsHTML(ctx) {
   const { store, ui } = ctx;
   const viewer = getPersona(ctx);
   if (!viewer) return "";
-  const mode = ui.searchMode === "mutual" ? "mutual" : "forward";
+  const mode = ui.searchMode === "mutual" ? "mutual" : ui.searchMode === "backward" ? "backward" : "forward";
   let res;
   try {
     res = E.searchProfiles(viewer, store.profiles, store.standardsMap, store.relations, { query: ui.searchQuery ?? "", mode });
@@ -203,11 +292,10 @@ export function searchResultsHTML(ctx) {
           const p = r.pair;
           const rel = r.relation?.state ?? "none";
           const relTag = rel === "matched" ? `<span class="tag ok" title="Matched">Matched</span>` : rel === "requested" ? `<span class="tag warn" title="Requested">Requested</span>` : "";
-          const preview = pd.visible.slice(0, 3).map((f) => `${f.def?.label ?? f.key}: ${U.truncate(U.valueSummary(f.values, f.def), 24)}`).join(", ");
           const pEnc = encodeURIComponent(cand.id);
           return `<tr>
             <td class="num muted">${i + 1}</td>
-            <td>
+            <td class="profile-cell">
               <div class="result-profile">
                 ${U.profileAvatarHTML(cand, firstPhotoSrc(pd.visible), "sm result-avatar")}
                 <div class="result-main">
@@ -219,8 +307,11 @@ export function searchResultsHTML(ctx) {
                     ${relTag}
                   </div>
                   ${queryMatchesHTML(r.queryMatches, query)}
-                  ${filterOutcomesHTML(resultOutcomes(r, mode), "Passed filters")}
-                  <div class="muted small preview-line">${pd.visible.length} visible, ${pd.hidden.length} hidden${preview ? `. ${esc(preview)}` : ""}</div>
+                  ${mode === "mutual"
+                    ? mutualOutcomesHTML(r, viewer, store.standardsMap)
+                    : `${filterOutcomesHTML(resultOutcomes(r, mode, viewer, store.standardsMap), "Passed filters")}
+                  ${filterOutcomesHTML(resultFailedOutcomes(r, mode, viewer, store.standardsMap), "Failed filters")}`}
+                  <div class="muted small preview-line">${pd.visible.length} visible, ${pd.hidden.length} hidden</div>
                 </div>
               </div>
             </td>
@@ -232,7 +323,8 @@ export function searchResultsHTML(ctx) {
           </tr>`;
         }).join("");
         return `<div class="table-wrap"><table class="data-table results-table">
-          <thead><tr><th class="num">#</th><th><span class="profile-col-label">Profile</span></th><th>Forward</th><th>Backward</th><th>Mutual</th><th class="num">Score</th><th></th></tr></thead>
+          <colgroup><col class="col-rank"><col class="col-profile"><col><col><col><col class="col-score"><col class="col-actions"></colgroup>
+          <thead><tr><th class="num">#</th><th class="profile-head"><span class="profile-col-label">Profile</span></th><th>Forward</th><th>Backward</th><th>Mutual</th><th class="num">Score</th><th></th></tr></thead>
           <tbody>${rows}</tbody>
         </table></div>`;
       })()
@@ -247,22 +339,27 @@ export function searchResultsHTML(ctx) {
             pd = { visible: [] };
           }
           return `<tr>
-            <td><div class="result-profile">
+            <td></td>
+            <td class="profile-cell"><div class="result-profile">
               ${U.profileAvatarHTML(r.profile, firstPhotoSrc(pd.visible), "sm result-avatar")}
               <div class="result-main">
                 <div class="name-cell"><div class="name-main"><strong>${esc(U.displayName(r.profile))}</strong><span class="pid">${esc(r.profile.id)}</span></div></div>
-                ${filterOutcomesHTML(rejectedOutcomes(r, mode), "Failed filters")}
                 ${queryMatchesHTML(r.queryMatches, query)}
+                ${mode === "mutual"
+                  ? mutualOutcomesHTML(r, viewer, store.standardsMap)
+                  : `${filterOutcomesHTML(rejectedPassedOutcomes(r, mode, viewer, store.standardsMap), "Passed filters")}
+                ${filterOutcomesHTML(rejectedOutcomes(r, mode, viewer, store.standardsMap), "Failed filters")}`}
               </div>
             </div></td>
-            <td class="muted">${esc(r.reason)}</td>
+            <td class="reason-cell muted">${esc(r.reason)}</td>
             <td class="actions-cell"><a class="btn sm" href="#/profile/${encodeURIComponent(r.profile.id)}">Inspect</a></td>
           </tr>`;
         }).join("");
         return `<details class="rejected">
         <summary>${res.rejected.length} profile${res.rejected.length > 1 ? "s" : ""} not returned</summary>
-        <div class="table-wrap"><table class="data-table compact">
-          <thead><tr><th><span class="profile-col-label">Profile</span></th><th>Reason</th><th></th></tr></thead>
+        <div class="table-wrap"><table class="data-table compact rejected-table">
+          <colgroup><col class="col-rank"><col class="col-profile"><col class="col-reason"><col class="col-actions"></colgroup>
+          <thead><tr><th></th><th class="profile-head"><span class="profile-col-label">Profile</span></th><th>Reason</th><th></th></tr></thead>
           <tbody>${rows}</tbody>
         </table></div>
       </details>`;
@@ -293,11 +390,14 @@ export function searchView(ctx) {
       </section>
     </section>`;
   }
-  const mode = ui.searchMode === "mutual" ? "mutual" : "forward";
+  const mode = ui.searchMode === "mutual" ? "mutual" : ui.searchMode === "backward" ? "backward" : "forward";
   const fwdTh = persona.filters?.thresholds?.forward ?? 0;
+  const bwdTh = persona.filters?.thresholds?.backward ?? 0;
   const help = mode === "forward"
     ? `Forward mode runs ${esc(U.displayName(persona))}'s filters against each candidate, with a score gate of ${E.formatScore(fwdTh)}. Query text matches only public (yes) fields. Hidden match-only and matching-filters fields are still tested by filters as pass or fail.`
-    : `Mutual mode requires both filter sets to pass in mutual mode, including the mean threshold. Only fields whose directions include mutual are tested. Query text matches only public (yes) fields.`;
+    : mode === "backward"
+      ? `Backward mode runs each candidate's filters against ${esc(U.displayName(persona))}, gated by each candidate's forward threshold and ${esc(U.displayName(persona))}'s incoming floor of ${E.formatScore(bwdTh)}. Query text matches only public (yes) fields.`
+      : `Mutual mode requires both filter sets to pass in mutual mode, including the mean threshold. Only fields whose directions include mutual are tested. Query text matches only public (yes) fields.`;
   const pEnc = encodeURIComponent(persona.id);
   return `<section class="view">
     <div class="page-head"><h1>Search</h1></div>
@@ -322,6 +422,7 @@ export function searchView(ctx) {
           <span class="field-label">Direction</span>
           <div class="tabs tabs-inline" role="tablist">
             <button class="tab${mode === "forward" ? " active" : ""}" data-action="search-mode" data-mode="forward" role="tab" aria-selected="${mode === "forward"}">Forward</button>
+            <button class="tab${mode === "backward" ? " active" : ""}" data-action="search-mode" data-mode="backward" role="tab" aria-selected="${mode === "backward"}">Backward</button>
             <button class="tab${mode === "mutual" ? " active" : ""}" data-action="search-mode" data-mode="mutual" role="tab" aria-selected="${mode === "mutual"}">Mutual</button>
           </div>
         </div>

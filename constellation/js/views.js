@@ -78,6 +78,27 @@ export function notFoundView(ctx, what = "Profile") {
 // Profiles table
 // ---------------------------------------------------------------------------
 
+function firstPhotoSrc(visibleFields) {
+  const fields = Array.isArray(visibleFields)
+    ? visibleFields.filter((f) => f?.def?.type === "image" && Array.isArray(f.values))
+    : [];
+  const field = fields.find((f) => f.key === "photo") ?? fields[0];
+  if (!field) return null;
+  for (const value of field.values) {
+    if (value && typeof value === "object" && typeof value.src === "string" && value.src.trim() !== "") return value.src;
+  }
+  return null;
+}
+
+function projectedPhotoSrc(profile, viewer, store) {
+  try {
+    const pd = E.projectDetailed(viewer, profile, store.standardsMap, store.relations);
+    return firstPhotoSrc(pd.visible);
+  } catch {
+    return null;
+  }
+}
+
 export function profilesTableHTML(ctx) {
   const { store, ui } = ctx;
   const persona = getPersona(ctx);
@@ -127,7 +148,7 @@ export function profilesTableHTML(ctx) {
     return `<tr>
       <td>
         <div class="name-cell">
-          ${U.avatarHTML(p, "sm")}
+          ${U.profileAvatarHTML(p, projectedPhotoSrc(p, persona, store), "sm")}
           <div class="name-main">
             <a class="name" href="#/profile/${pEnc}">${esc(U.displayName(p))}</a>
             <span class="pid">${esc(p.id)}</span>

@@ -1300,40 +1300,29 @@ export function searchProfiles(viewer, profiles, standardsMap, relations, { quer
   const hasQuery = String(query ?? "").trim().length > 0;
   for (const cand of profiles) {
     if (!cand || cand.id === viewer.id) continue;
+    const queryMatches = queryMatchesDetailed(cand, viewer, standardsMap, query);
+    const queryOk = !hasQuery || queryMatches.length > 0;
+    if (!queryOk) continue;
     const rel = relationBetween(relations, viewer.id, cand.id);
     if (rel?.state === "blocked") {
-      rejected.push({ id: cand.id, profile: cand, reasonKind: "blocked", reason: "blocked", queryOk: false, queryMatches: [] });
+      rejected.push({ id: cand.id, profile: cand, reasonKind: "blocked", reason: "blocked", queryOk, queryMatches });
       continue;
     }
     let pair;
     try {
       pair = evaluatePair(viewer, cand, standardsMap);
     } catch (e) {
-      rejected.push({ id: cand.id, profile: cand, reasonKind: "error", reason: `evaluation error: ${e.message}`, queryOk: false, queryMatches: [] });
+      rejected.push({ id: cand.id, profile: cand, reasonKind: "error", reason: `evaluation error: ${e.message}`, queryOk, queryMatches });
       continue;
     }
-    const verdict = mode === "mutual" ? pair.mutual : pair.forward;
-    const queryMatches = queryMatchesDetailed(cand, viewer, standardsMap, query);
-    const queryOk = !hasQuery || queryMatches.length > 0;
+    const verdict = mode === "mutual" ? pair.mutual : mode === "backward" ? pair.backward : pair.forward;
     const entry = { id: cand.id, profile: cand, score: verdict.score, pair, queryOk, queryMatches, relation: rel };
-    if (verdict.pass && queryOk) results.push(entry);
+    if (verdict.pass) results.push(entry);
     else {
-      let reasonKind, reason;
-      if (!verdict.pass) {
-        reasonKind = mode;
-        if (mode === "mutual") {
-          reason = summarizeRunFailure(pair.mutual.forwardMode, "forward");
-          reason += "; " + summarizeRunFailure(pair.mutual.backwardMode, "backward");
-          if (pair.mutual.thresholdMet === false) reason += `; mutual mean ${formatScore(pair.mutual.score)} < ${formatScore(pair.mutual.threshold)}`;
-        } else {
-          reason = summarizeRunFailure(pair.forward, "forward");
-        }
-        if (!queryOk) reason += "; query has no match in searchable (public) fields";
-      } else {
-        reasonKind = "query";
-        reason = `query has no match in searchable (public) fields`;
-      }
-      rejected.push({ ...entry, reasonKind, reason });
+      const reason = mode === "mutual"
+        ? `${summarizeRunFailure(pair.mutual.forwardMode, "forward")}; ${summarizeRunFailure(pair.mutual.backwardMode, "backward")}${pair.mutual.thresholdMet === false ? `; mutual mean ${formatScore(pair.mutual.score)} < ${formatScore(pair.mutual.threshold)}` : ""}`
+        : summarizeRunFailure(mode === "backward" ? pair.backward : pair.forward, mode);
+      rejected.push({ ...entry, reasonKind: mode, reason });
     }
   }
   results.sort((x, y) => y.score - x.score || String(x.id).localeCompare(String(y.id)));
